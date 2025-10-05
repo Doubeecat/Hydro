@@ -761,6 +761,15 @@ export class ProblemFilesHandler extends ProblemDetailHandler {
             const method = entry.type === 'testdata' ? 'addTestdata' : 'addAdditionalFile';
             // eslint-disable-next-line no-await-in-loop
             await problem[method](domainId, this.pdoc.docId, entry.name, entry.data(), this.user._id);
+            
+            // 同步更新 config.yaml 到数据库,确保前端轮询验证能立即读取到最新配置
+            // eslint-disable-next-line no-await-in-loop
+            if (entry.type === 'testdata' && ['config.yaml', 'config.yml', 'Config.yaml', 'Config.yml'].includes(entry.name)) {
+                const buf = await storage.get(`problem/${domainId}/${this.pdoc.docId}/testdata/${entry.name}`);
+                const configContent = (await streamToBuffer(buf)).toString();
+                // eslint-disable-next-line no-await-in-loop
+                await problem.edit(domainId, this.pdoc.docId, { config: configContent });
+            }
         }
         this.back();
     }
@@ -1023,6 +1032,30 @@ export class ProblemCreateHandler extends Handler {
     }
 }
 
+export class ProblemConfigApiHandler extends ProblemManageHandler {
+    async get() {
+        // 获取最新的题目文档（包含 config 字段）
+        const pdoc = await problem.get(this.args.domainId, this.pdoc.docId);
+        
+        // 检查 config.yaml 文件是否存在
+        
+        const configFile = (this.pdoc.data || []).filter((i) => i.name.toLowerCase() === 'config.yaml');
+        if (configFile.length > 0) {
+        // 返回配置状态
+            this.response.body = {
+                success: true,
+                exists: !!configFile,
+                configType: typeof pdoc.config,
+                config: (await streamToBuffer(
+                    await storage.get(`problem/${this.pdoc.domainId}/${this.pdoc.docId}/testdata/${configFile[0].name}`),
+                )).toString()
+            };
+        }
+        this.response.type = 'application/json';
+    }
+}
+
+
 export const ProblemApi = {
     problem: Query(
         Schema.object({
@@ -1063,6 +1096,7 @@ export async function apply(ctx: Context) {
     ctx.Route('problem_hack', '/p/:pid/hack/:rid', ProblemHackHandler, PERM.PERM_SUBMIT_PROBLEM);
     ctx.Route('problem_edit', '/p/:pid/edit', ProblemEditHandler);
     ctx.Route('problem_config', '/p/:pid/config', ProblemConfigHandler);
+    ctx.Route('problem_config_api', '/p/:pid/config/api', ProblemConfigApiHandler);
     ctx.Route('problem_files', '/p/:pid/files', ProblemFilesHandler, PERM.PERM_VIEW_PROBLEM);
     ctx.Route('problem_file_download', '/p/:pid/file/:filename', ProblemFileDownloadHandler);
     ctx.Route('problem_solution', '/p/:pid/solution', ProblemSolutionHandler, PERM.PERM_VIEW_PROBLEM);
